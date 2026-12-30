@@ -32,7 +32,7 @@ jobs:
       - name: Build flatpak repo
         run: |
           flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo \
-            packaging/flatpak/dev.hermes.Commander.yaml
+            build-dir packaging/flatpak/dev.hermes.Commander.yaml
       - name: Create bundle
         run: |
           flatpak build-bundle repo \
