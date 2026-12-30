@@ -1084,12 +1084,12 @@ class CommanderApp(Adw.Application):
             return
         srcs = [it.path for it in items]
         if len(items) == 1:
-            heading = "Удалить %s?" % ("папку" if items[0].is_dir else "файл")
+            heading = "В корзину: %s?" % ("папка" if items[0].is_dir else "файл")
         else:
-            heading = "Удалить %d объектов?" % len(items)
+            heading = "В корзину: %d объектов?" % len(items)
         dlg = Adw.MessageDialog(
             transient_for=self.win, modal=True,
-            heading=heading.replace("Удалить", "В корзину?"),
+            heading=heading,
             body="Будет перемещено в корзину (Ctrl+Z — вернуть):\n%s" % self._fmt_paths(srcs))
         dlg.add_response("cancel", "Отмена")
         dlg.add_response("ok", "В корзину")
