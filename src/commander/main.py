@@ -337,40 +337,57 @@ class Pane:
             self.app.toast("Не каталог: %s" % path)
             self.entry.set_text(self.dir)
             return
-        try:
-            entries = list(os.scandir(path))
-        except OSError as e:
-            self.app.toast("Нет доступа: %s" % e.strerror)
-            self.entry.set_text(self.dir)
-            return
-        items = []
-        show_hidden = bool(getattr(self.app, "show_hidden", False))
-        for e in entries:
-            if not show_hidden and e.name.startswith("."):
-                continue
-            try:
-                st = e.stat(follow_symlinks=False)
-            except OSError:
-                continue
-            is_dir = e.is_dir(follow_symlinks=True)
-            size = 0 if is_dir else st.st_size
-            try:
-                ct = Gio.content_type_guess(e.path, None)[0] if not is_dir else "inode/directory"
-            except Exception:  # noqa: BLE001
-                ct = ""
-            items.append(FileItem(e.name, e.path, is_dir, size, st.st_mtime, mime=ct))
-        items.sort(key=lambda i: (not i.is_dir, natural_key(i.name)))
-        self.dir = path
-        self._loading = True
-        try:
-            self.store.splice(0, self.store.get_n_items(), items)
-        finally:
-            self._loading = False
+        # чтение каталога — в фоне (медленные/сетевые ФС не подвешивают интерфейс)
+        self._load_gen = getattr(self, "_load_gen", 0) + 1
+        gen = self._load_gen
         self.entry.set_text(path)
-        nd = sum(1 for i in items if i.is_dir)
-        self._nd = nd
-        self._nf = len(items) - nd
-        self._update_status()
+        show_hidden = bool(getattr(self.app, "show_hidden", False))
+
+        def worker():
+            try:
+                entries = list(os.scandir(path))
+            except OSError as e:
+                def fail():
+                    if gen == self._load_gen:
+                        self.app.toast("Нет доступа: %s" % e.strerror)
+                        self.entry.set_text(self.dir)
+                    return False
+                GLib.idle_add(fail)
+                return
+            items = []
+            for en in entries:
+                if not show_hidden and en.name.startswith("."):
+                    continue
+                try:
+                    st = en.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                is_dir = en.is_dir(follow_symlinks=True)
+                size = 0 if is_dir else st.st_size
+                try:
+                    ct = Gio.content_type_guess(en.path, None)[0] if not is_dir else "inode/directory"
+                except Exception:  # noqa: BLE001
+                    ct = ""
+                items.append(FileItem(en.name, en.path, is_dir, size, st.st_mtime, mime=ct))
+            items.sort(key=lambda i: (not i.is_dir, natural_key(i.name)))
+
+            def apply():
+                if gen != self._load_gen:
+                    return False
+                self.dir = path
+                self._loading = True
+                try:
+                    self.store.splice(0, self.store.get_n_items(), items)
+                finally:
+                    self._loading = False
+                nd = sum(1 for i in items if i.is_dir)
+                self._nd = nd
+                self._nf = len(items) - nd
+                self._update_status()
+                return False
+            GLib.idle_add(apply)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _update_status(self, *_a):
         base = "%d объектов · папок %d · файлов %d" % (self._nd + self._nf, self._nd, self._nf)
