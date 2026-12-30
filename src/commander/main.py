@@ -1191,6 +1191,16 @@ class CommanderApp(Adw.Application):
         self.ask_name("Новый текстовый файл", "Имя файла", "новый.txt", "Создать", ok)
 
     # ---------- архивы ----------
+    def _run_ops(self, *args):
+        """Запускает тяжёлую операцию отдельным процессом (не тормозит UI)."""
+        import subprocess
+        cmd = [sys.executable, "-m", "commander.ops"] + [str(a) for a in args]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            msg = (res.stderr or res.stdout or "").strip().splitlines()
+            raise RuntimeError(msg[-1] if msg else "ошибка операции")
+        return res.stdout.strip()
+
     def on_extract(self):
         pane = self.active_pane()
         item = pane.selected_item()
@@ -1201,18 +1211,7 @@ class CommanderApp(Adw.Application):
         target = pane.dir
 
         def work():
-            if path.lower().endswith(".zip"):
-                with zipfile.ZipFile(path) as z:
-                    names = z.namelist()
-                    z.extractall(target)
-                    return "%s (%d файлов)" % (os.path.basename(path), len(names))
-            with tarfile.open(path) as t:
-                names = t.getnames()
-                try:
-                    t.extractall(target, filter="data")
-                except TypeError:
-                    t.extractall(target)
-                return "%s (%d файлов)" % (os.path.basename(path), len(names))
+            return self._run_ops("extract", path, target)
 
         self.run_bg(work, "Распаковано:")
 
@@ -1231,8 +1230,7 @@ class CommanderApp(Adw.Application):
         zip_path = os.path.join(pane.dir, stem + ".zip")
 
         def do_zip():
-            self._make_zip(srcs, zip_path)
-            return "%s (%d объект.)" % (os.path.basename(zip_path), len(srcs))
+            return self._run_ops("archive", zip_path, *srcs)
 
         if os.path.exists(zip_path):
             self.confirm("Заменить архив?", "Файл уже есть: %s" % os.path.basename(zip_path),
