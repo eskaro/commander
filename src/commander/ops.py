@@ -93,6 +93,14 @@ def main(argv):
         print(extract(argv[2], argv[3]))
     elif cmd == "archive":
         print(archive(argv[3:], argv[2]))
+    elif cmd == "trash":
+        import json
+        from .trash import trash as _trash
+        print(json.dumps(_trash(argv[2:]), ensure_ascii=False))
+    elif cmd == "restore":
+        import json
+        from .trash import restore as _restore
+        print(str(_restore(json.loads(argv[2]))))
     else:
         raise SystemExit("неизвестная команда: " + cmd)
 

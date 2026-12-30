@@ -182,6 +182,12 @@ class Pane:
         self.newfolder_btn = small_btn("folder-new-symbolic", "Создать папку", lambda: app.on_new_folder(self))
         self.newfile_btn = small_btn("document-new-symbolic", "Создать текстовый файл",
                                      lambda: app.on_new_textfile(self))
+        self.term_btn = small_btn("utilities-terminal-symbolic", "Открыть терминал здесь (Ctrl+T)",
+                                  lambda: app.open_terminal(self))
+        self.search_btn = small_btn("system-search-symbolic", "Фильтр по имени (Ctrl+F)",
+                                    self.focus_filter)
+        self.bookmark_btn = small_btn("user-bookmarks-symbolic", "Закладки (Ctrl+1…9)",
+                                      lambda: app.show_bookmarks_menu(self, self.bookmark_btn))
         self.entry = Gtk.Entry()
         self.entry.add_css_class("path-entry")
         self.entry.set_hexpand(True)
@@ -193,13 +199,27 @@ class Pane:
         self.target_chip.set_visible(False)
         self.target_chip.connect("clicked", lambda *_: app.on_paste(self))
 
+        self.filter_entry = Gtk.SearchEntry()
+        self.filter_entry.set_placeholder_text("Фильтр по имени…")
+        self.filter_entry.set_visible(False)
+        self.filter_entry.set_max_width_chars(26)
+        self.filter_entry.connect("search-changed", lambda *_: self._apply_filter())
+        fk = Gtk.EventControllerKey()
+        fk.connect("key-pressed", self._on_filter_key)
+        self.filter_entry.add_controller(fk)
+
         hdr.append(self.up_btn)
         hdr.append(self.home_btn)
         hdr.append(self.entry)
         hdr.append(self.target_chip)
+        hdr.append(self.bookmark_btn)
+        hdr.append(self.search_btn)
+        hdr.append(self.filter_entry)
         hdr.append(self.newfolder_btn)
         hdr.append(self.newfile_btn)
         hdr.append(self.refresh_btn)
+        hdr.append(self.term_btn)
+        self._all_items = []
 
         self.store = Gio.ListStore.new(FileItem)
         self.sel_list = Gtk.MultiSelection(model=self.store)
@@ -277,6 +297,34 @@ class Pane:
             return
         if self.selected_items():
             self.win.set_active(pane=self)
+
+    # ---------- фильтр по имени ----------
+    def focus_filter(self):
+        self.filter_entry.set_visible(True)
+        self.filter_entry.grab_focus()
+
+    def _on_filter_key(self, _c, keyval, _k, _st):
+        if keyval == Gdk.KEY_Escape:
+            self.filter_entry.set_text("")
+            self.filter_entry.set_visible(False)
+            self.listview.grab_focus()
+            return True
+        return False
+
+    def _apply_filter(self):
+        items = getattr(self, "_all_items", [])
+        txt = self.filter_entry.get_text().strip().lower() if hasattr(self, "filter_entry") else ""
+        if txt:
+            items = [i for i in items if txt in i.name.lower()]
+        self._loading = True
+        try:
+            self.store.splice(0, self.store.get_n_items(), items)
+        finally:
+            self._loading = False
+        nd = sum(1 for i in items if i.is_dir)
+        self._nd = nd
+        self._nf = len(items) - nd
+        self._update_status()
 
     # ---------- фабрика строк ----------
     def _on_setup(self, _factory, list_item):
@@ -375,15 +423,8 @@ class Pane:
                 if gen != self._load_gen:
                     return False
                 self.dir = path
-                self._loading = True
-                try:
-                    self.store.splice(0, self.store.get_n_items(), items)
-                finally:
-                    self._loading = False
-                nd = sum(1 for i in items if i.is_dir)
-                self._nd = nd
-                self._nf = len(items) - nd
-                self._update_status()
+                self._all_items = items
+                self._apply_filter()
                 return False
             GLib.idle_add(apply)
 
@@ -737,6 +778,7 @@ class MainWindow(Adw.ApplicationWindow):
             v = st.get("view", "list")
             if v in ("list", "grid"):
                 self.app.view_mode = v
+            self.app.bookmarks = list(st.get("bookmarks") or [])
         except Exception:  # noqa: BLE001
             pass
         home = os.path.expanduser("~")
@@ -821,9 +863,27 @@ class MainWindow(Adw.ApplicationWindow):
         if keyval == Gdk.KEY_BackSpace:
             self.active_pane.go_up()
             return True
+        ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        if ctrl and keyval in (Gdk.KEY_f, Gdk.KEY_F):
+            self.active_pane.focus_filter()
+            return True
+        if ctrl and keyval in (Gdk.KEY_t, Gdk.KEY_T):
+            self.app.open_terminal(self.active_pane)
+            return True
+        if ctrl and keyval in (Gdk.KEY_z, Gdk.KEY_Z):
+            self.app.undo_last()
+            return True
+        if ctrl and Gdk.KEY_1 <= keyval <= Gdk.KEY_9:
+            idx = keyval - Gdk.KEY_1
+            bms = getattr(self.app, "bookmarks", [])
+            if idx < len(bms):
+                path = bms[idx].get("path")
+                if path and os.path.isdir(path):
+                    self.active_pane.load(path)
+                    return True
         return False
 
-    def _on_close(self, *_a):
+    def save_state(self):
         try:
             STATE_DIR.mkdir(parents=True, exist_ok=True)
             STATE_FILE.write_text(json.dumps({
@@ -831,9 +891,13 @@ class MainWindow(Adw.ApplicationWindow):
                 "right": self.panes[1].dir,
                 "show_hidden": bool(getattr(self.app, "show_hidden", False)),
                 "view": getattr(self.app, "view_mode", "list"),
+                "bookmarks": list(getattr(self.app, "bookmarks", [])),
             }))
         except Exception:  # noqa: BLE001
             pass
+
+    def _on_close(self, *_a):
+        self.save_state()
         return False
 
 
@@ -850,6 +914,9 @@ class CommanderApp(Adw.Application):
         self.right_arg = None
         self.show_hidden = False
         self.view_mode = "list"
+        self.last_trash = []
+        self._busy_dlg = None
+        self.bookmarks = []
 
     def do_activate(self):
         if self.win is None:
@@ -872,6 +939,7 @@ class CommanderApp(Adw.Application):
     def run_bg(self, fn, done_msg_prefix, on_done=None):
         """Выполняет fn() в потоке; после — тост и обновление панелей."""
         self.toast("Выполняется…")
+        self._busy_start("Выполняется…")
 
         def worker():
             try:
@@ -881,6 +949,7 @@ class CommanderApp(Adw.Application):
                 res, err = None, str(e)
 
             def finish():
+                self._busy_stop()
                 if err:
                     self.toast("Ошибка: %s" % err)
                 else:
@@ -1020,10 +1089,10 @@ class CommanderApp(Adw.Application):
             heading = "Удалить %d объектов?" % len(items)
         dlg = Adw.MessageDialog(
             transient_for=self.win, modal=True,
-            heading=heading,
-            body="Будет удалено безвозвратно:\n%s" % self._fmt_paths(srcs))
+            heading=heading.replace("Удалить", "В корзину?"),
+            body="Будет перемещено в корзину (Ctrl+Z — вернуть):\n%s" % self._fmt_paths(srcs))
         dlg.add_response("cancel", "Отмена")
-        dlg.add_response("ok", "Удалить")
+        dlg.add_response("ok", "В корзину")
         dlg.set_response_appearance("ok", Adw.ResponseAppearance.DESTRUCTIVE)
 
         def resp(_d, r):
@@ -1035,17 +1104,127 @@ class CommanderApp(Adw.Application):
 
     def _delete_paths(self, paths):
         def work():
-            n = 0
-            for p in paths:
-                if not os.path.exists(p) and not os.path.islink(p):
-                    continue
-                if os.path.isdir(p) and not os.path.islink(p):
-                    shutil.rmtree(p)
-                else:
-                    os.remove(p)
-                n += 1
+            out = self._run_ops("trash", *paths)
+            entries = json.loads(out) if out else []
+            self.last_trash = entries
+            return "%d шт. (в корзине)" % len(entries)
+        self.run_bg(work, "Перемещено:")
+
+    def undo_last(self):
+        """Ctrl+Z — вернуть последнее из корзины."""
+        if not self.last_trash:
+            self.toast("Нечего отменять (последнее удаление не в этой сессии)")
+            return
+        entries = json.dumps(self.last_trash, ensure_ascii=False)
+        self.last_trash = []
+
+        def work():
+            n = int(self._run_ops("restore", entries) or 0)
             return "%d шт." % n
-        self.run_bg(work, "Удалено:")
+        self.run_bg(work, "Возвращено из корзины:")
+
+    def show_bookmarks_menu(self, pane, widget):
+        pop = Gtk.Popover()
+        pop.set_parent(widget)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_top(8); box.set_margin_bottom(8)
+        box.set_margin_start(8); box.set_margin_end(8)
+
+        bms = getattr(self, "bookmarks", [])
+        if bms:
+            for i, bm in enumerate(bms[:9], start=1):
+                row = Gtk.Box(spacing=6)
+                go = Gtk.Button(label="%d.  %s" % (i, bm.get("name") or bm.get("path")))
+                go.add_css_class("flat")
+                go.set_halign(Gtk.Align.FILL)
+                go.set_hexpand(True)
+
+                def _go(_b, path=bm.get("path")):
+                    pop.popdown()
+                    if path and os.path.isdir(path):
+                        pane.load(path)
+                    else:
+                        self.toast("Папка не найдена: %s" % path)
+                go.connect("clicked", _go)
+                rm = Gtk.Button(label="✕")
+                rm.add_css_class("flat")
+                rm.set_tooltip_text("Убрать закладку")
+
+                def _rm(_b, item=bm):
+                    self.bookmarks = [x for x in self.bookmarks if x is not item and x != item]
+                    self.win.save_state()
+                    pop.popdown()
+                    self.toast("Закладка удалена")
+                rm.connect("clicked", _rm)
+                row.append(go)
+                row.append(rm)
+                box.append(row)
+        else:
+            lbl = Gtk.Label(label="Закладок пока нет")
+            lbl.add_css_class("dim-label")
+            box.append(lbl)
+
+        sep = Gtk.Separator()
+        box.append(sep)
+        add = Gtk.Button(label="＋ Добавить текущую папку…")
+        add.add_css_class("flat")
+
+        def _add(_b):
+            pop.popdown()
+
+            def on_ok(name):
+                if len(self.bookmarks) >= 9:
+                    self.toast("Максимум 9 закладок")
+                    return
+                self.bookmarks.append({"name": name, "path": pane.dir})
+                self.win.save_state()
+                self.toast("Закладка: %s → %s" % (name, pane.dir))
+            self.ask_name("Добавить закладку", "Название", os.path.basename(pane.dir.rstrip("/")) or pane.dir,
+                          "Добавить", on_ok)
+        add.connect("clicked", _add)
+        box.append(add)
+
+        pop.set_child(box)
+        pop.popup()
+
+    def open_terminal(self, pane):
+        term = shutil.which("kitty") or shutil.which("xterm") or "/run/current-system/sw/bin/kitty"
+        try:
+            subprocess.Popen([term], cwd=pane.dir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.toast("Терминал открыт: %s" % pane.dir)
+        except OSError as e:
+            self.toast("Не удалось открыть терминал: %s" % e)
+
+    # ---------- индикатор выполнения ----------
+    def _busy_start(self, text="Выполняется…"):
+        try:
+            dlg = Adw.MessageDialog(transient_for=self.win, modal=False,
+                                    heading="Подождите", body=text)
+            bar = Gtk.ProgressBar()
+            bar.set_pulse_step(0.08)
+            bar.set_margin_top(6)
+            bar.set_margin_bottom(6)
+            bar.set_hexpand(True)
+            dlg.set_extra_child(bar)
+            dlg.present()
+            self._busy_dlg = dlg
+
+            def pulse():
+                if self._busy_dlg is dlg:
+                    bar.pulse()
+                    return True
+                return False
+            GLib.timeout_add(120, pulse)
+        except Exception:  # noqa: BLE001
+            self._busy_dlg = None
+
+    def _busy_stop(self):
+        dlg, self._busy_dlg = self._busy_dlg, None
+        if dlg is not None:
+            try:
+                dlg.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _move_now(self, srcs, target):
         def work():
