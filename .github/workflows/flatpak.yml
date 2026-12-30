@@ -1,0 +1,45 @@
+name: flatpak
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install flatpak tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder elfutils
+          flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50
+      - name: Cache flatpak build
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/flatpak-builder
+          key: ${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/*') }}
+      - name: Build flatpak repo
+        run: |
+          flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo \
+            --default-branch=stable packaging/flatpak/dev.hermes.Commander.yaml
+      - name: Create bundle
+        run: |
+          flatpak build-bundle repo \
+            "dev.hermes.Commander-${{ github.ref_name }}-${{ matrix.arch }}.flatpak" \
+            dev.hermes.Commander stable
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dev.hermes.Commander-*.flatpak
+          generate_release_notes: true

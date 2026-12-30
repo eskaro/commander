@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Коммандер
+Comment=Двухпанельный файловый менеджер
+Exec=commander
+Icon=dev.hermes.Commander
+Terminal=false
+Type=Application
+Categories=System;FileTools;FileManager;
+StartupWMClass=dev.hermes.Commander

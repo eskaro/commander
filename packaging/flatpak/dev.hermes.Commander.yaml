@@ -1,0 +1,37 @@
+app-id: dev.hermes.Commander
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: commander
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --socket=pulseaudio
+  - --filesystem=host
+  - --filesystem=/tmp
+  - --filesystem=/run/media
+
+modules:
+  - name: commander
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/share/commander /app/bin
+      - cp -r src/commander /app/share/commander/
+      - python3 -m compileall -q /app/share/commander/commander
+      - install -Dm644 data/icons/*.svg -t /app/share/icons/hicolor/scalable/apps/
+      - install -Dm644 data/dev.hermes.Commander.svg /app/share/icons/hicolor/scalable/apps/dev.hermes.Commander.svg
+      - install -Dm644 data/dev.hermes.Commander.desktop /app/share/applications/dev.hermes.Commander.desktop
+      - install -Dm644 data/dev.hermes.Commander.metainfo.xml /app/share/metainfo/dev.hermes.Commander.metainfo.xml
+      - |
+        cat > /app/bin/commander <<'WRAP'
+        #!/bin/sh
+        export PYTHONPATH=/app/share/commander${PYTHONPATH:+:$PYTHONPATH}
+        exec python3 -m commander.main "$@"
+        WRAP
+      - chmod +x /app/bin/commander
+    sources:
+      - type: dir
+        path: ../..

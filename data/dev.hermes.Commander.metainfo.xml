@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.hermes.Commander</id>
+  <name>Коммандер</name>
+  <summary>Двухпанельный файловый менеджер</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Двухпанельный файловый менеджер в стиле Total Commander: копирование и перемещение между панелями, множественное выделение, архивы zip, разбиение файлов, просмотр текста/фото/видео, плитка и список, режим администратора.</p>
+  </description>
+  <launchable type="desktop-id">dev.hermes.Commander.desktop</launchable>
+  <content_rating type="oars-1.1"/>
+</component>
